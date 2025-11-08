@@ -1,0 +1,592 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Abyssal Cleanup</title>
+    <link rel="icon" type="image/png" href="landscape.png">
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #003366; }
+        canvas { display: block; }
+        #menu { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); text-align: center; color: white; font-family: Arial, sans-serif; }
+        #menu button { font-size: 20px; padding: 10px 20px; margin: 10px; cursor: pointer; }
+        #game-ui { display: none; }
+        #score { position: absolute; color: white; font-size: 24px; left: 10px; top: 10px; font-family: Arial, sans-serif; }
+        #health { position: absolute; color: white; font-size: 24px; right: 10px; top: 10px; font-family: Arial, sans-serif; }
+        #wave { position: absolute; color: white; font-size: 24px; left: 50%; transform: translateX(-50%); top: 10px; font-family: Arial, sans-serif; }
+        #xp { position: absolute; color: white; font-size: 24px; left: 10px; top: 50px; font-family: Arial, sans-serif; }
+        #level-up-menu { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); background: rgba(0, 0, 0, 0.8); padding: 20px; text-align: center; color: white; font-family: Arial, sans-serif; display: none; }
+        #level-up-menu button { font-size: 20px; padding: 10px 20px; margin: 10px; cursor: pointer; }
+    </style>
+</head>
+<body>
+    <div id="menu">
+        <h1>Abyssal Cleanup</h1>
+        <button onclick="startGame()">Commencer le jeu</button>
+    </div>
+    <div id="game-ui">
+        <div id="score">Score: 0</div>
+        <div id="health">Health: 500</div>
+        <div id="wave">Wave: 1</div>
+        <div id="xp">XP: 0/100</div>
+    </div>
+    <div id="level-up-menu">
+        <h2>Niveau supérieur !</h2>
+        <p>Choisissez une amélioration :</p>
+        <button onclick="upgrade('bulletSpeed')">Vitesse des balles</button>
+        <button onclick="upgrade('damage')">Dégâts</button>
+        <button onclick="upgrade('health')">Santé</button>
+    </div>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pixi.js/7.3.2/pixi.min.js"></script>
+    <script>
+        // Variables globales
+        let app, player, enemies, bullets, enemyBullets;
+        let score = 0, health = 350, wave = 1, xp = 0, xpToNextLevel = 100, level = 1;
+        let bulletSpeed = 8, bulletDamage = 25;
+        const scoreText = document.getElementById("score");
+        const healthText = document.getElementById("health");
+        const waveText = document.getElementById("wave");
+        const xpText = document.getElementById("xp");
+        const menu = document.getElementById("menu");
+        const gameUI = document.getElementById("game-ui");
+        const levelUpMenu = document.getElementById("level-up-menu");
+
+        // Variables globales pour le boss
+        let boss, bossPhase = 1, bossHealth = 300;
+
+        // Initialisation du jeu
+        function startGame() {
+            menu.style.display = "none";
+            gameUI.style.display = "block";
+
+            // Réinitialiser les variables
+            score = 0;
+            health = 500;
+            wave = 1;
+            xp = 0;
+            xpToNextLevel = 100;
+            level = 1;
+            bulletSpeed = 8;
+            bulletDamage = 25;
+            boss = null;
+            bossPhase = 1;
+            bossHealth = 500;
+
+            // Initialisation PixiJS
+            if (app) app.destroy(true);
+            app = new PIXI.Application({
+                resizeTo: window,
+                backgroundColor: 0x003366
+            });
+            document.body.appendChild(app.view);
+
+            // Charger les textures
+            const textures = {
+                player: PIXI.Texture.from('player.png'),
+                chaser: PIXI.Texture.from('chips.png'),
+                shooter: PIXI.Texture.from('bottle.png'),
+                boss: PIXI.Texture.from('bottle.png'),
+                enemyBullet: PIXI.Texture.from('cap.png'),
+                background: PIXI.Texture.from('background.png')
+            };
+
+            // Ajouter le fond
+            const background = new PIXI.Sprite(textures.background);
+            background.width = app.view.width;
+            background.height = app.view.height;
+            app.stage.addChild(background);
+
+            // Création du joueur
+            player = new PIXI.Sprite(textures.player);
+            player.anchor.set(0.5);
+            player.x = app.view.width / 2;
+            player.y = app.view.height / 2;
+            app.stage.addChild(player);
+
+            // Barre de santé du joueur
+            const playerHealthBar = new PIXI.Graphics();
+            playerHealthBar.beginFill(0xff0000);
+            playerHealthBar.drawRect(-25, -30, 50, 5);
+            playerHealthBar.endFill();
+            player.addChild(playerHealthBar);
+
+            // Gestion des déplacements
+            const keys = {};
+            window.addEventListener("keydown", (e) => keys[e.key] = true);
+            window.addEventListener("keyup", (e) => keys[e.key] = false);
+
+            app.ticker.add(() => {
+                if (keys["ArrowUp"] && player.y > 20) player.y -= 3;
+                if (keys["ArrowDown"] && player.y < app.view.height - 20) player.y += 3;
+                if (keys["ArrowLeft"] && player.x > 20) player.x -= 3;
+                if (keys["ArrowRight"] && player.x < app.view.width - 20) player.x += 3;
+            });
+
+            // Suivre la souris
+            window.addEventListener("mousemove", (event) => {
+                const angle = Math.atan2(event.clientY - player.y, event.clientX - player.x);
+                player.rotation = angle;
+            });
+
+            // Réinitialiser les ennemis et les balles
+            enemies = [];
+            bullets = [];
+            enemyBullets = [];
+
+            // Démarrer la première vague
+            enemiesToSpawn = 3;
+            enemiesRemaining = 0;
+            startWave();
+
+            // Gestion des tirs du joueur
+            window.addEventListener("click", (event) => {
+                const bullet = new PIXI.Text("↑", {
+                    fontFamily: "Arial",
+                    fontSize: 36, // Increased font size for better visibility
+                    fill: "white"
+                });
+                bullet.anchor.set(0.5);
+                bullet.x = player.x;
+                bullet.y = player.y;
+
+                const angle = Math.atan2(event.clientY - player.y, event.clientX - player.x);
+                bullet.rotation = angle + Math.PI / 2; // Rotate the arrow to point towards the enemy
+                app.stage.addChild(bullet);
+
+                bullets.push({ sprite: bullet, vx: Math.cos(angle) * bulletSpeed, vy: Math.sin(angle) * bulletSpeed });
+            });
+
+            // Mise à jour des tirs et des ennemis
+            app.ticker.add(() => {
+                // Gestion des balles du joueur
+                for (let i = bullets.length - 1; i >= 0; i--) {
+                    const bullet = bullets[i];
+                    bullet.sprite.x += bullet.vx;
+                    bullet.sprite.y += bullet.vy;
+
+                    if (bullet.sprite.x < 0 || bullet.sprite.x > app.view.width || bullet.sprite.y < 0 || bullet.sprite.y > app.view.height) {
+                        app.stage.removeChild(bullet.sprite);
+                        bullets.splice(i, 1);
+                        continue;
+                    }
+
+                    for (let j = enemies.length - 1; j >= 0; j--) {
+                        const enemy = enemies[j];
+                        const dx = bullet.sprite.x - enemy.x;
+                        const dy = bullet.sprite.y - enemy.y;
+                        if (dx * dx + dy * dy < 400) {
+                            enemy.health -= bulletDamage;
+                            if (enemy.health <= 0) {
+                                app.stage.removeChild(enemy);
+                                enemies.splice(j, 1);
+                                score += 10;
+                                xp += 20;
+                                scoreText.textContent = "Score: " + score;
+                                xpText.textContent = "XP: " + xp + "/" + xpToNextLevel;
+                                enemiesRemaining--;
+                                if (enemiesRemaining <= 0) {
+                                    wave++;
+                                    enemiesToSpawn += 1;
+                                    startWave();
+                                }
+                                if (xp >= xpToNextLevel) {
+                                    levelUp();
+                                }
+                            } else {
+                                enemy.children[0].clear();
+                                enemy.children[0].beginFill(0xff0000);
+                                enemy.children[0].drawRect(-15, -20, 30 * (enemy.health / 100), 5);
+                                enemy.children[0].endFill();
+                            }
+                            app.stage.removeChild(bullet.sprite);
+                            bullets.splice(i, 1);
+                            break;
+                        }
+                    }
+                }
+
+                // Gestion des ennemis
+                for (let i = enemies.length - 1; i >= 0; i--) {
+                    const enemy = enemies[i];
+                    if (enemy.type === 'chaser') {
+                        const dx = player.x - enemy.x;
+                        const dy = player.y - enemy.y;
+                        const distance = Math.sqrt(dx * dx + dy * dy);
+                        if (distance > 1) {
+                            enemy.x += (dx / distance) * enemy.speed;
+                            enemy.y += (dy / distance) * enemy.speed;
+                        }
+                        if (distance < 20) {
+                            health -= 5;
+                            healthText.textContent = "Health: " + health;
+                            if (health <= 0) {
+                                gameOver();
+                            }
+                        }
+                    } else if (enemy.type === 'shooter') {
+                        const currentTime = Date.now();
+                        if (currentTime - enemy.lastShot > enemy.shootInterval) {
+                            enemy.lastShot = currentTime;
+                            
+                            // Utiliser une IIFE pour capturer l'ennemi courant pour le setTimeout
+                            ((currentEnemy) => {
+                                showExclamation(currentEnemy);
+                                
+                                setTimeout(() => {
+                                    // Vérifier si l'ennemi existe toujours
+                                    if (enemies.includes(currentEnemy)) {
+                                        const bullet = new PIXI.Graphics();
+                                        bullet.beginFill(0xff0000);
+                                        bullet.drawCircle(0, 0, 5);
+                                        bullet.endFill();
+                                        bullet.x = currentEnemy.x;
+                                        bullet.y = currentEnemy.y;
+                                        app.stage.addChild(bullet);
+                                        
+                                        const angle = Math.atan2(player.y - currentEnemy.y, player.x - currentEnemy.x);
+                                        enemyBullets.push({ 
+                                            sprite: bullet, 
+                                            vx: Math.cos(angle) * 4, 
+                                            vy: Math.sin(angle) * 4, 
+                                            bounces: 2
+                                        });
+                                    }
+                                }, 500);
+                            })(enemy);
+                        }
+                    } else if (enemy.type === 'boss') {
+                        handleBossPhases();
+                    }
+                }
+
+                // Mise à jour des projectiles ennemis
+                for (let i = enemyBullets.length - 1; i >= 0; i--) {
+                    const bullet = enemyBullets[i];
+                    bullet.sprite.x += bullet.vx;
+                    bullet.sprite.y += bullet.vy;
+
+                    // Supprimer la balle si elle a épuisé ses rebonds
+                    if (bullet.bounces < 0) {
+                        app.stage.removeChild(bullet.sprite);
+                        enemyBullets.splice(i, 1);
+                        continue;
+                    }
+
+                    // Collision avec le joueur
+                    const dx = bullet.sprite.x - player.x;
+                    const dy = bullet.sprite.y - player.y;
+                    if (dx * dx + dy * dy < 400) {
+                        health -= 10;
+                        healthText.textContent = "Health: " + health;
+                        app.stage.removeChild(bullet.sprite);
+                        enemyBullets.splice(i, 1);
+                        if (health <= 0) {
+                            gameOver();
+                        }
+                    }
+                }
+            });
+        }
+
+        // Système de vagues
+        let enemiesToSpawn = 3;
+        let enemiesRemaining = 0;
+
+        function startWave() {
+            if (wave >= 5 && !boss) {
+                spawnBoss();
+            } else {
+                enemiesRemaining = enemiesToSpawn;
+                for (let i = 0; i < enemiesToSpawn; i++) {
+                    spawnEnemy();
+                }
+            }
+            waveText.textContent = "Wave: " + wave;
+        }
+
+        // Gestion des ennemis
+        function spawnEnemy() {
+            const enemyType = Math.random() > 0.5 ? 'chaser' : 'shooter';
+            const enemy = new PIXI.Graphics();
+            
+            if (enemyType === 'chaser') {
+                enemy.beginFill(0xff0000);
+                enemy.drawCircle(0, 0, 15);
+                enemy.endFill();
+                
+                // Placer le chasseur à une distance raisonnable du joueur
+                let x, y;
+                do {
+                    x = Math.random() * app.view.width;
+                    y = Math.random() * app.view.height;
+                } while (Math.sqrt((x - player.x) * (x - player.x) + (y - player.y) * (y - player.y)) < 200);
+                
+                enemy.x = x;
+                enemy.y = y;
+                enemy.type = 'chaser';
+                enemy.speed = 2;
+                enemy.health = 100;
+            } else {
+                enemy.beginFill(0xffff00);
+                enemy.drawCircle(0, 0, 15);
+                enemy.endFill();
+                
+                // Placer les tireurs à une distance raisonnable du joueur
+                let x, y;
+                do {
+                    x = Math.random() * app.view.width;
+                    y = Math.random() * app.view.height;
+                } while (Math.sqrt((x - player.x) * (x - player.x) + (y - player.y) * (y - player.y)) < 200);
+                
+                enemy.x = x;
+                enemy.y = y;
+                enemy.type = 'shooter';
+                enemy.shootInterval = 2000;
+                enemy.lastShot = Date.now(); // Initialiser avec l'heure actuelle
+                enemy.health = 100;
+            }
+            
+            app.stage.addChild(enemy);
+
+            // Barre de santé de l'ennemi
+            const enemyHealthBar = new PIXI.Graphics();
+            enemyHealthBar.beginFill(0xff0000);
+            enemyHealthBar.drawRect(-15, -20, 30, 5);
+            enemyHealthBar.endFill();
+            enemy.addChild(enemyHealthBar);
+
+            enemies.push(enemy);
+        }
+
+        // Fonction pour faire apparaître le boss
+        function spawnBoss() {
+            boss = new PIXI.Graphics();
+            boss.beginFill(0x00ff00);
+            boss.drawCircle(0, 0, 30);
+            boss.endFill();
+            boss.x = app.view.width / 2;
+            boss.y = app.view.height / 2;
+            boss.type = 'boss';
+            boss.health = bossHealth;
+            boss.lastShot = Date.now(); // Initialiser avec l'heure actuelle
+            boss.isCharging = false;
+            app.stage.addChild(boss);
+
+            // Barre de santé du boss
+            const bossHealthBar = new PIXI.Graphics();
+            bossHealthBar.beginFill(0xff0000);
+            bossHealthBar.drawRect(-30, -35, 60, 5);
+            bossHealthBar.endFill();
+            boss.addChild(bossHealthBar);
+
+            // Ajouter le boss à la liste des ennemis
+            enemies.push(boss);
+            enemiesRemaining = 1;
+        }
+
+        // Fonction pour gérer les phases du boss
+        function handleBossPhases() {
+            if (boss.health <= 0) {
+                app.stage.removeChild(boss);
+                enemies.splice(enemies.indexOf(boss), 1);
+                score += 100;
+                scoreText.textContent = "Score: " + score;
+                return;
+            }
+
+            if (boss.health > 200 && bossPhase !== 1) {
+                bossPhase = 1;
+            } else if (boss.health <= 200 && boss.health > 100 && bossPhase !== 2) {
+                bossPhase = 2;
+            } else if (boss.health <= 100 && bossPhase !== 3) {
+                bossPhase = 3;
+            }
+
+            switch (bossPhase) {
+                case 1:
+                    // Phase 1 : Tir en arc de cercle avec rebond
+                    if (Date.now() - boss.lastShot > 2000) {
+                        boss.lastShot = Date.now();
+                        
+                        ((currentBoss) => {
+                            showExclamation(currentBoss);
+                            setTimeout(() => {
+                                if (enemies.includes(currentBoss)) {
+                                    for (let i = 0; i < 5; i++) {
+                                        const angle = (i * 72) * (Math.PI / 180);
+                                        const bullet = createBossBullet(angle, 3);
+                                        enemyBullets.push(bullet);
+                                    }
+                                }
+                            }, 500);
+                        })(boss);
+                    }
+                    break;
+                case 2:
+                    // Phase 2 : Tir qui se divise en 7 balles
+                    if (Date.now() - boss.lastShot > 2000) {
+                        boss.lastShot = Date.now();
+                        
+                        ((currentBoss) => {
+                            showExclamation(currentBoss);
+                            setTimeout(() => {
+                                if (enemies.includes(currentBoss)) {
+                                    const angle = Math.atan2(player.y - currentBoss.y, player.x - currentBoss.x);
+                                    const mainBullet = createBossBullet(angle, 0);
+                                    enemyBullets.push(mainBullet);
+                                    
+                                    setTimeout(() => {
+                                        if (enemies.includes(currentBoss)) {
+                                            for (let i = 0; i < 7; i++) {
+                                                const angle = (i * 51.4) * (Math.PI / 180);
+                                                const bullet = createBossBullet(angle, 3);
+                                                enemyBullets.push(bullet);
+                                            }
+                                        }
+                                    }, 500);
+                                }
+                            }, 500);
+                        })(boss);
+                    }
+                    break;
+                case 3:
+                    // Phase 3 : Charge vers le joueur et tire après avoir touché un mur
+                    if (!boss.isCharging) {
+                        boss.isCharging = true;
+                        const angle = Math.atan2(player.y - boss.y, player.x - boss.x);
+                        boss.vx = Math.cos(angle) * 5;
+                        boss.vy = Math.sin(angle) * 5;
+                    } else {
+                        boss.x += boss.vx;
+                        boss.y += boss.vy;
+
+                        if (boss.x < 30 || boss.x > app.view.width - 30 || boss.y < 30 || boss.y > app.view.height - 30) {
+                            boss.isCharging = false;
+                            
+                            ((currentBoss) => {
+                                showExclamation(currentBoss);
+                                setTimeout(() => {
+                                    if (enemies.includes(currentBoss)) {
+                                        for (let i = 0; i < 5; i++) {
+                                            const angle = (i * 72) * (Math.PI / 180);
+                                            const bullet = createBossBullet(angle, 3);
+                                            enemyBullets.push(bullet);
+                                        }
+                                    }
+                                }, 500);
+                            })(boss);
+                            
+                            // Empêcher le boss de sortir de l'écran
+                            if (boss.x < 30) boss.x = 30;
+                            if (boss.x > app.view.width - 30) boss.x = app.view.width - 30;
+                            if (boss.y < 30) boss.y = 30;
+                            if (boss.y > app.view.height - 30) boss.y = app.view.height - 30;
+                        }
+                    }
+                    break;
+            }
+
+            // Mettre à jour la barre de santé du boss
+            boss.children[0].clear();
+            boss.children[0].beginFill(0xff0000);
+            boss.children[0].drawRect(-30, -35, 60 * (boss.health / bossHealth), 5);
+            boss.children[0].endFill();
+        }
+
+        // Fonction pour créer une balle de boss
+        function createBossBullet(angle, bounces) {
+            const bullet = new PIXI.Graphics();
+            bullet.beginFill(0xff0000);
+            bullet.drawCircle(0, 0, 5);
+            bullet.endFill();
+            bullet.x = boss.x;
+            bullet.y = boss.y;
+            app.stage.addChild(bullet);
+            return { sprite: bullet, vx: Math.cos(angle) * 4, vy: Math.sin(angle) * 4, bounces: bounces };
+        }
+
+        // Fonction pour afficher un point d'exclamation
+        function showExclamation(target) {
+            const exclamation = new PIXI.Text("!", { 
+                fill: 0xffff00, 
+                fontSize: 24,
+                fontWeight: 'bold'
+            });
+            exclamation.anchor.set(0.5, 0.5);
+            exclamation.x = 0;
+            exclamation.y = -30;
+            target.addChild(exclamation);
+            
+            // Animer le point d'exclamation
+            let scale = 1;
+            const exclamationTicker = app.ticker.add(() => {
+                scale += 0.05;
+                exclamation.scale.set(Math.sin(scale) * 0.5 + 1);
+            });
+            
+            // Supprimer le point d'exclamation après 500ms
+            setTimeout(() => {
+                target.removeChild(exclamation);
+                app.ticker.remove(exclamationTicker);
+            }, 500);
+        }
+
+        // Système de niveaux et améliorations
+        function levelUp() {
+            xp = 0;
+            xpToNextLevel = Math.floor(xpToNextLevel * 1.5);
+            level++;
+            levelUpMenu.style.display = "block";
+            app.ticker.stop();
+        }
+
+        function upgrade(choice) {
+            levelUpMenu.style.display = "none";
+            app.ticker.start();
+            switch (choice) {
+                case 'bulletSpeed':
+                    bulletSpeed += 2;
+                    break;
+                case 'damage':
+                    bulletDamage += 10;
+                    break;
+                case 'health':
+                    health += 100;
+                    healthText.textContent = "Health: " + health;
+                    break;
+            }
+        }
+
+        // Game Over
+        function gameOver() {
+            const gameOverText = new PIXI.Text("GAME OVER\nScore: " + score, {
+                fontFamily: "Arial",
+                fontSize: 48,
+                fill: "white",
+                align: "center"
+            });
+            gameOverText.anchor.set(0.5, 0.5);
+            gameOverText.x = app.view.width / 2;
+            gameOverText.y = app.view.height / 2;
+            app.stage.addChild(gameOverText);
+            
+            app.ticker.stop();
+            
+            setTimeout(() => {
+                menu.style.display = "block";
+                gameUI.style.display = "none";
+                app.destroy(true);
+                boss = null;
+            }, 3000);
+        }
+
+        // Redimensionnement
+        window.addEventListener("resize", () => {
+            if (player) {
+                player.x = app.view.width / 2;
+                player.y = app.view.height / 2;
+            }
+        });
+    </script>
+</body>
+</html>
